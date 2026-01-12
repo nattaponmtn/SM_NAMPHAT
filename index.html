@@ -1,0 +1,515 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Production Schedule Gantt Chart</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    
+    <style>
+        /* Custom Scrollbar */
+        .custom-scrollbar::-webkit-scrollbar {
+            height: 8px;
+            width: 8px;
+        }
+        .custom-scrollbar::-webkit-scrollbar-track {
+            background: #f1f5f9; 
+        }
+        .custom-scrollbar::-webkit-scrollbar-thumb {
+            background: #cbd5e1; 
+            border-radius: 4px;
+        }
+        .custom-scrollbar::-webkit-scrollbar-thumb:hover {
+            background: #94a3b8; 
+        }
+        
+        /* Utility for editing */
+        .date-display { display: block; }
+        .date-input { display: none; }
+        .editing .date-display { display: none; }
+        .editing .date-input { display: block; }
+
+        /* Milestone shape */
+        .clip-path-milestone {
+            clip-path: polygon(50% 0%, 100% 50%, 50% 100%, 0% 50%);
+        }
+        
+        /* Striped background for Holiday */
+        .bg-striped {
+            background-image: repeating-linear-gradient(
+                45deg,
+                rgba(255, 255, 255, 0.4),
+                rgba(255, 255, 255, 0.4) 10px,
+                transparent 10px,
+                transparent 20px
+            );
+        }
+    </style>
+</head>
+<body class="bg-slate-50 text-slate-800 font-sans h-screen flex flex-col overflow-hidden selection:bg-blue-100">
+
+    <!-- Header -->
+    <header class="bg-white border-b border-slate-200 px-6 py-3 flex justify-between items-center shadow-sm z-30 flex-shrink-0">
+        <div>
+            <h1 class="text-lg font-bold text-slate-800 tracking-tight flex items-center gap-2">
+                <i data-lucide="calendar" class="text-blue-600 w-5 h-5"></i>
+                SM Project Schedule
+            </h1>
+            <p class="text-xs text-slate-500 font-medium">Production & Installation</p>
+        </div>
+        
+        <div class="flex items-center gap-4">
+            <!-- Reset Button -->
+            <button onclick="resetData()" class="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-600 hover:text-blue-600 hover:bg-blue-50 rounded-md transition-colors border border-transparent hover:border-blue-100">
+                <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i> Reset
+            </button>
+        </div>
+    </header>
+
+    <!-- Main Workspace -->
+    <div class="flex flex-1 overflow-hidden relative">
+        
+        <!-- Left Panel: Data Table -->
+        <div class="flex-shrink-0 bg-white border-r border-slate-200 flex flex-col z-20 shadow-[4px_0_24px_-12px_rgba(0,0,0,0.1)] w-[600px]">
+            <!-- Table Header -->
+            <div class="bg-slate-50 border-b border-slate-200 grid grid-cols-[36px_60px_1fr_40px_80px_80px] gap-0 text-[11px] font-bold text-slate-500 uppercase tracking-wider h-[50px] items-center flex-shrink-0">
+                <div class="flex justify-center border-r border-slate-100 h-full items-center">Done</div>
+                <div class="pl-3 border-r border-slate-100 h-full flex items-center">WBS</div>
+                <div class="pl-3 border-r border-slate-100 h-full flex items-center">Task Name</div>
+                <div class="flex justify-center border-r border-slate-100 h-full items-center">Days</div>
+                <div class="pl-3 border-r border-slate-100 h-full flex items-center">Start</div>
+                <div class="pl-3 h-full flex items-center">End</div>
+            </div>
+
+            <!-- Table Body -->
+            <div id="task-list" class="overflow-y-auto flex-1 custom-scrollbar pb-10">
+                <!-- Rows will be injected here by JS -->
+            </div>
+        </div>
+
+        <!-- Right Panel: Gantt Chart -->
+        <div id="gantt-container" class="flex-1 overflow-x-auto overflow-y-auto bg-white relative custom-scrollbar">
+            <!-- Content will be injected here by JS -->
+            <div id="gantt-content" class="relative pb-10">
+                <div id="timeline-header" class="sticky top-0 z-10 bg-white h-[50px] shadow-sm border-b border-slate-200 whitespace-nowrap text-left"></div>
+                <div id="timeline-grid" class="relative"></div>
+            </div>
+        </div>
+
+    </div>
+
+    <!-- JavaScript Logic -->
+    <script>
+        // --- Configuration & Helpers ---
+        const ROW_HEIGHT = 40;
+        const DAY_WIDTH = 32; // Fixed day width
+        let collapsedSections = new Set(); 
+
+        // Data Structure
+        const initialData = [
+            { id: '1', wbs: '1', title: 'PREPARATION - SHIPMENT', startDate: '2025-12-19', endDate: '2026-03-18', duration: 0, completed: false },
+            { id: '1.1', wbs: '1.1', title: 'Sign contract and down payment', startDate: '2025-12-19', endDate: '2025-12-19', duration: 1, completed: true },
+            { id: '1.2', wbs: '1.2', title: 'Site survey and prepare detail drawings', startDate: '2025-12-19', endDate: '2025-12-24', duration: 6, completed: true },
+            { id: '1.3', wbs: '1.3', title: 'Design approval', startDate: '2025-12-25', endDate: '2025-12-27', duration: 3, completed: false },
+            { id: '1.4', wbs: '1.4', title: 'Order chiller', startDate: '2025-12-28', endDate: '2026-03-11', duration: 74, completed: false },
+            { id: '1.5', wbs: '1.5', title: 'Order cooling tower', startDate: '2025-12-28', endDate: '2026-01-17', duration: 20, completed: false },
+            { id: '1.6', wbs: '1.6', title: 'Tank 30m3 and scaling 5m3 fabrication', startDate: '2025-12-28', endDate: '2026-03-11', duration: 74, completed: false },
+            { id: '1.7', wbs: '1.7', title: 'Order pumps - valves - PHE - Instrument', startDate: '2025-12-28', endDate: '2026-03-05', duration: 68, completed: false },
+            { id: '1.8', wbs: '1.8', title: 'Order piping', startDate: '2025-12-28', endDate: '2026-01-17', duration: 20, completed: false },
+            { id: '1.9', wbs: '1.9', title: '1st shipment to CM', startDate: '2026-01-13', endDate: '2026-01-26', duration: 14, completed: false },
+            { id: '1.10', wbs: '1.10', title: '2nd shipment to CM', startDate: '2026-03-12', endDate: '2026-03-18', duration: 7, completed: false },
+            { id: '2', wbs: '2', title: 'EXECUTION', startDate: '2026-01-27', endDate: '2026-03-30', duration: 0, completed: false },
+            { id: '2.1', wbs: '2.1', title: 'Site preparation', startDate: '2026-01-27', endDate: '2026-01-29', duration: 3, completed: false },
+            { id: '2.2', wbs: '2.2', title: '1st material receiving', startDate: '2026-01-27', endDate: '2026-01-27', duration: 1, completed: false },
+            { id: '2.3', wbs: '2.3', title: 'Cooling tower piping and chilled water piping', startDate: '2026-01-28', endDate: '2026-02-12', duration: 15, completed: false },
+            { id: '2.4', wbs: '2.4', title: 'Lunar New Year off', startDate: '2026-02-13', endDate: '2026-03-23', duration: 41, completed: false },
+            { id: '2.5', wbs: '2.5', title: 'Upgrading milk and CIP piping', startDate: '2026-02-24', endDate: '2026-03-03', duration: 10, completed: false },
+            { id: '2.6', wbs: '2.6', title: 'Work on temporary piping', startDate: '2026-03-04', endDate: '2026-03-07', duration: 4, completed: false },
+            { id: '2.7', wbs: '2.7', title: 'Move 10m3 tank outside', startDate: '2026-03-08', endDate: '2026-03-11', duration: 4, completed: false },
+            { id: '2.8', wbs: '2.8', title: '2nd material receiving', startDate: '2026-03-19', endDate: '2026-03-19', duration: 1, completed: false },
+            { id: '2.9', wbs: '2.9', title: 'Install new milk tank 30m3', startDate: '2026-03-19', endDate: '2026-03-21', duration: 3, completed: false },
+            { id: '2.10', wbs: '2.10', title: 'Install new chiller', startDate: '2026-03-22', endDate: '2026-03-23', duration: 2, completed: false },
+            { id: '2.11', wbs: '2.11', title: 'Connect piping and install new pumps', startDate: '2026-03-22', endDate: '2026-03-30', duration: 9, completed: false },
+            { id: '2.12', wbs: '2.12', title: 'Electrical installation', startDate: '2026-03-05', endDate: '2026-03-29', duration: 0, completed: false },
+            { id: '2.12.1', wbs: '2.12.1', title: 'Cable tray installation', startDate: '2026-03-05', endDate: '2026-03-17', duration: 13, completed: false },
+            { id: '2.12.2', wbs: '2.12.2', title: 'Electrical wiring', startDate: '2026-03-09', endDate: '2026-03-29', duration: 21, completed: false },
+            { id: '3', wbs: '3', title: 'TESTING AND COMMISSIONING', startDate: '2026-03-30', endDate: '2026-04-03', duration: 0, completed: false },
+            { id: '3.1', wbs: '3.1', title: 'Testing and commissioning', startDate: '2026-03-30', endDate: '2026-04-03', duration: 4, completed: false },
+            { id: '4', wbs: '4', title: 'TRAINING', startDate: '2026-04-04', endDate: '2026-04-04', duration: 0, completed: false },
+            { id: '4.1', wbs: '4.1', title: 'Training', startDate: '2026-04-04', endDate: '2026-04-04', duration: 1, completed: false },
+        ];
+
+        let tasks = JSON.parse(JSON.stringify(initialData));
+
+        // --- Helpers ---
+        function getDuration(start, end) {
+            const s = new Date(start);
+            const e = new Date(end);
+            const diffTime = Math.abs(e.getTime() - s.getTime());
+            const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24)); 
+            return diffDays + 1;
+        }
+
+        function addDays(dateStr, days) {
+            const date = new Date(dateStr);
+            date.setDate(date.getDate() + days);
+            return date.toISOString().split('T')[0];
+        }
+
+        function formatDateDisplay(dateStr) {
+            if (!dateStr) return '-';
+            const date = new Date(dateStr);
+            const day = String(date.getDate()).padStart(2, '0');
+            const month = String(date.getMonth() + 1).padStart(2, '0');
+            const year = String(date.getFullYear()).slice(-2);
+            return `${day}/${month}/${year}`;
+        }
+
+        function getWeekNumber(d) {
+            d = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
+            d.setUTCDate(d.getUTCDate() + 4 - (d.getUTCDay() || 7));
+            const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
+            return Math.ceil((((d.getTime() - yearStart.getTime()) / 86400000) + 1) / 7);
+        }
+
+        function isParentTask(wbs) {
+            return !wbs.includes('.');
+        }
+
+        function getBarColor(wbs, title, completed) {
+            if (completed) return 'bg-gray-300 border border-gray-400';
+            
+            // Special case for Holiday
+            if (title.toLowerCase().includes('lunar')) {
+                return 'bg-red-100 border border-red-200 text-red-700 bg-striped';
+            }
+            
+            const base = isParentTask(wbs) ? 'bg-slate-700' : 'bg-blue-600';
+            if (wbs.startsWith('2')) return isParentTask(wbs) ? 'bg-emerald-800' : 'bg-emerald-600';
+            if (wbs.startsWith('3')) return isParentTask(wbs) ? 'bg-amber-700' : 'bg-amber-500';
+            if (wbs.startsWith('4')) return isParentTask(wbs) ? 'bg-indigo-800' : 'bg-indigo-600';
+            return base;
+        }
+
+        function isVisible(task) {
+            if (isParentTask(task.wbs)) return true;
+            const parentWbs = task.wbs.split('.')[0];
+            return !collapsedSections.has(parentWbs);
+        }
+
+        // --- Core Logic ---
+
+        function calculateDates() {
+            const validTasks = tasks.filter(t => !isParentTask(t.wbs)); 
+            if (validTasks.length === 0) return { min: new Date(), max: new Date(), totalDays: 0, dates: [], weeks: [] };
+            
+            const startDates = validTasks.map(t => new Date(t.startDate).getTime());
+            const endDates = validTasks.map(t => new Date(t.endDate).getTime());
+            
+            const min = new Date(Math.min(...startDates));
+            min.setDate(min.getDate() - 7);
+            
+            const max = new Date(Math.max(...endDates));
+            max.setDate(max.getDate() + 14);
+
+            const diffTime = Math.abs(max.getTime() - min.getTime());
+            const totalDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+            
+            const dateArray = [];
+            const weekMap = new Map();
+
+            for (let i = 0; i <= totalDays; i++) {
+                const d = new Date(min);
+                d.setDate(d.getDate() + i);
+                dateArray.push(d);
+
+                // Week Calculation
+                const weekKey = `${d.getFullYear()}-W${getWeekNumber(d)}`;
+                if (!weekMap.has(weekKey)) {
+                    weekMap.set(weekKey, { 
+                        label: `W${getWeekNumber(d)}`, 
+                        startIndex: i, 
+                        count: 0,
+                        displayMonth: d.toLocaleString('default', { month: 'short' })
+                    });
+                }
+                weekMap.get(weekKey).count++;
+            }
+            
+            return { minDate: min, maxDate: max, totalDays, dates: dateArray, weeks: Array.from(weekMap.values()) };
+        }
+
+        // --- Render Functions ---
+
+        function renderTaskList() {
+            const container = document.getElementById('task-list');
+            container.innerHTML = '';
+
+            const visibleTasks = tasks.filter(isVisible);
+
+            visibleTasks.forEach((task) => {
+                const isParent = isParentTask(task.wbs);
+                const isCollapsed = collapsedSections.has(task.wbs);
+                
+                const row = document.createElement('div');
+                row.className = `grid grid-cols-[36px_60px_1fr_40px_80px_80px] gap-0 border-b border-slate-100 hover:bg-slate-50 transition-colors text-xs items-center group h-[40px] 
+                    ${isParent ? 'bg-slate-100 font-bold text-slate-900 border-b-2 border-slate-200' : 'text-slate-600'} 
+                    ${task.completed ? 'bg-slate-50 opacity-70' : ''}`;
+                
+                // 1. Status Checkbox (Hide for parents)
+                row.innerHTML += `
+                    <div class="flex justify-center h-full items-center border-r border-slate-100 cursor-pointer" 
+                         onclick="${!isParent ? `toggleTaskCompletion('${task.id}')` : ''}">
+                         ${!isParent ? (
+                             task.completed 
+                                ? `<i data-lucide="check-square" class="w-4 h-4 text-emerald-500"></i>` 
+                                : `<i data-lucide="square" class="w-4 h-4 text-slate-300 hover:text-blue-500"></i>`
+                         ) : ''}
+                    </div>
+                `;
+
+                // 2. WBS (With Collapse Button for Parents)
+                let wbsContent = task.wbs;
+                if (isParent) {
+                    wbsContent = `
+                        <div class="flex items-center gap-1 cursor-pointer select-none hover:text-blue-600" onclick="toggleSection('${task.wbs}')">
+                            <i data-lucide="${isCollapsed ? 'chevron-right' : 'chevron-down'}" class="w-3.5 h-3.5"></i>
+                            ${task.wbs}
+                        </div>
+                    `;
+                }
+                row.innerHTML += `<div class="pl-3 pr-1 truncate border-r border-slate-100 h-full flex items-center font-mono ${task.completed ? 'line-through' : ''}">${wbsContent}</div>`;
+                
+                // 3. Title
+                const titleStyle = isParent ? "text-sm uppercase tracking-tight" : "";
+                const titleHtml = isParent 
+                    ? `<span class="${titleStyle}">${task.title}</span>` 
+                    : `<span class="pl-2 border-l-2 border-slate-200 ml-1">${task.title}</span>`;
+                
+                row.innerHTML += `<div class="pl-3 pr-2 truncate border-r border-slate-100 h-full flex items-center ${task.completed ? 'line-through text-slate-400' : ''}" title="${task.title}">${titleHtml}</div>`;
+
+                // 4. Duration, Start, End (Hide for parents)
+                if (isParent) {
+                    row.innerHTML += `<div class="border-r border-slate-100 bg-slate-50"></div>`;
+                    row.innerHTML += `<div class="border-r border-slate-100 bg-slate-50"></div>`;
+                    row.innerHTML += `<div class="bg-slate-50"></div>`;
+                } else {
+                    row.innerHTML += `<div class="flex justify-center h-full items-center border-r border-slate-100 font-mono text-slate-500">${task.duration}</div>`;
+                    row.innerHTML += createDateCell(task.id, 'startDate', task.startDate);
+                    row.innerHTML += createDateCell(task.id, 'endDate', task.endDate);
+                }
+
+                container.appendChild(row);
+            });
+            lucide.createIcons();
+        }
+
+        function createDateCell(taskId, field, value) {
+            const displayDate = formatDateDisplay(value);
+            return `
+                <div class="px-2 border-r border-slate-100 h-full flex items-center relative group-cell" onclick="enableDateEdit(this)">
+                    <span class="date-display w-full cursor-pointer hover:bg-gray-100 rounded px-1">${displayDate}</span>
+                    <input type="date" class="date-input w-full text-xs border-none bg-white outline-none focus:ring-2 focus:ring-blue-500 rounded p-0" 
+                        value="${value}" 
+                        onblur="disableDateEdit(this, '${taskId}', '${field}')" 
+                        onkeydown="if(event.key === 'Enter') this.blur()"
+                    >
+                </div>
+            `;
+        }
+
+        function renderGanttChart() {
+            const content = document.getElementById('gantt-content');
+            const header = document.getElementById('timeline-header');
+            const grid = document.getElementById('timeline-grid');
+            const { minDate, totalDays, dates, weeks } = calculateDates();
+            const visibleTasks = tasks.filter(isVisible);
+            
+            const totalWidth = totalDays * DAY_WIDTH;
+
+            // 1. Header
+            header.style.width = `${totalWidth}px`;
+            
+            // Year/Week Row
+            let weekRowHtml = `<div class="h-[25px] flex border-b border-slate-100">`;
+            weeks.forEach(week => {
+                const label = new Date(dates[week.startIndex]).toLocaleString('default', { month: 'long', year: 'numeric' });
+                weekRowHtml += `<div class="border-r border-slate-100 px-2 text-[10px] font-bold text-slate-600 bg-slate-50 flex items-center uppercase tracking-wider overflow-hidden" style="width: ${week.count * DAY_WIDTH}px">${label}</div>`;
+            });
+            weekRowHtml += `</div>`;
+
+            // Day Row
+            let dayRowHtml = `<div class="h-[25px] flex">`;
+            dates.forEach((d, i) => {
+                const isWeekend = d.getDay() === 0 || d.getDay() === 6;
+                dayRowHtml += `
+                    <div class="flex justify-center items-center text-[10px] border-r border-slate-100 select-none ${isWeekend ? 'bg-slate-50 text-slate-400' : 'text-slate-600'}" 
+                    style="width: ${DAY_WIDTH}px; min-width: ${DAY_WIDTH}px">
+                        ${d.getDate()}
+                    </div>
+                `;
+            });
+            dayRowHtml += `</div>`;
+
+            header.innerHTML = weekRowHtml + dayRowHtml;
+
+            // 2. Grid & Bars
+            grid.style.width = `${totalWidth}px`;
+            grid.style.height = `${visibleTasks.length * ROW_HEIGHT}px`;
+
+            // Background Columns
+            let bgHtml = `<div class="absolute inset-0 flex pointer-events-none">`;
+            dates.forEach((d, i) => {
+                const isWeekend = d.getDay() === 0 || d.getDay() === 6;
+                bgHtml += `<div class="h-full flex-shrink-0 border-r border-slate-50 ${isWeekend ? 'bg-slate-50/40' : ''}" style="width: ${DAY_WIDTH}px"></div>`;
+            });
+            bgHtml += `</div>`;
+
+            // Tasks Bars
+            let barsHtml = `<div class="absolute top-0 left-0 w-full">`;
+            visibleTasks.forEach((task) => {
+                const start = new Date(task.startDate);
+                const startDiff = Math.ceil((start.getTime() - minDate.getTime()) / (1000 * 60 * 60 * 24));
+                const leftPos = startDiff * DAY_WIDTH;
+                const widthPos = task.duration * DAY_WIDTH;
+                const isParent = isParentTask(task.wbs);
+                const colorClass = getBarColor(task.wbs, task.title, task.completed);
+                const barStyle = isParent 
+                    ? 'h-3 mt-[14px] opacity-90 rounded-none clip-path-milestone' 
+                    : 'h-5 mt-[10px] rounded hover:brightness-105 hover:shadow-md';
+                
+                let renderLeft = leftPos;
+                let renderWidth = widthPos;
+                
+                // If parent, auto-calc range from children
+                if (isParent) {
+                     const children = tasks.filter(t => t.wbs.startsWith(task.wbs + '.') && !isParentTask(t.wbs));
+                     if (children.length > 0) {
+                         const childStarts = children.map(c => new Date(c.startDate).getTime());
+                         const childEnds = children.map(c => new Date(c.endDate).getTime());
+                         const minS = Math.min(...childStarts);
+                         const maxE = Math.max(...childEnds);
+                         
+                         const pStartDiff = Math.ceil((minS - minDate.getTime()) / (1000 * 60 * 60 * 24));
+                         const pDuration = Math.ceil(Math.abs(maxE - minS) / (1000 * 60 * 60 * 24)) + 1;
+                         
+                         renderLeft = pStartDiff * DAY_WIDTH;
+                         renderWidth = pDuration * DAY_WIDTH;
+                     } else {
+                         renderWidth = 0; 
+                     }
+                }
+
+                if (renderWidth > 0) {
+                    const label = (!task.completed && renderWidth > 60 && !isParent) 
+                        ? `<span class="text-[9px] text-opacity-90 px-2 truncate font-medium w-full block ${task.title.toLowerCase().includes('lunar') ? 'text-red-800' : 'text-white'}">${task.title}</span>` 
+                        : '';
+
+                    const tooltip = `
+                        <div class="opacity-0 group-hover:opacity-100 absolute bottom-full left-1/2 transform -translate-x-1/2 mb-2 bg-slate-800 text-white text-xs rounded-md py-1.5 px-3 whitespace-nowrap pointer-events-none z-50 shadow-xl border border-slate-700 transition-opacity">
+                            <div class="font-bold mb-0.5">${task.title}</div>
+                            ${!isParent ? `
+                            <div class="text-slate-300 text-[10px]">
+                                ${formatDateDisplay(task.startDate)} - ${formatDateDisplay(task.endDate)} 
+                                <span class="ml-2 text-slate-400">(${task.duration} days)</span>
+                            </div>` : '<div class="text-slate-400 text-[10px]">Summary Group</div>'}
+                            <div class="absolute top-full left-1/2 -ml-1 border-4 border-transparent border-t-slate-800"></div>
+                        </div>
+                    `;
+
+                    barsHtml += `
+                        <div style="height: ${ROW_HEIGHT}px;" class="relative w-full group border-b border-transparent hover:border-slate-100/50">
+                            <div class="absolute shadow-sm transition-all duration-300 flex items-center cursor-pointer ${colorClass} ${barStyle}"
+                                style="left: ${renderLeft}px; width: ${Math.max(renderWidth, DAY_WIDTH)}px">
+                                ${label}
+                                ${tooltip}
+                            </div>
+                        </div>
+                    `;
+                } else {
+                    barsHtml += `<div style="height: ${ROW_HEIGHT}px;" class="relative w-full border-b border-transparent"></div>`;
+                }
+            });
+            barsHtml += `</div>`;
+
+            grid.innerHTML = bgHtml + barsHtml;
+        }
+
+        // --- Interaction Handlers ---
+
+        function updateState() {
+            renderTaskList();
+            renderGanttChart();
+        }
+
+        function toggleTaskCompletion(id) {
+            const task = tasks.find(t => t.id === id);
+            if (task) {
+                task.completed = !task.completed;
+                updateState();
+            }
+        }
+
+        function toggleSection(wbs) {
+            if (collapsedSections.has(wbs)) {
+                collapsedSections.delete(wbs);
+            } else {
+                collapsedSections.add(wbs);
+            }
+            updateState();
+        }
+
+        function resetData() {
+            tasks = JSON.parse(JSON.stringify(initialData));
+            collapsedSections.clear();
+            updateState();
+        }
+
+        window.enableDateEdit = function(element) {
+            element.classList.add('editing');
+            const input = element.querySelector('input');
+            input.focus();
+        };
+
+        window.disableDateEdit = function(input, taskId, field) {
+            const parent = input.parentElement;
+            parent.classList.remove('editing');
+            
+            const newValue = input.value;
+            const task = tasks.find(t => t.id === taskId);
+
+            if (!task || newValue === task[field]) return; 
+
+            if (field === 'startDate') {
+                const oldStart = new Date(task.startDate);
+                const newStart = new Date(newValue);
+                task.startDate = newValue;
+                const duration = task.duration > 0 ? task.duration - 1 : 0;
+                task.endDate = addDays(newValue, duration);
+            } else {
+                task.endDate = newValue;
+                task.duration = getDuration(task.startDate, newValue);
+            }
+
+            updateState();
+        };
+
+        const leftPanel = document.getElementById('task-list');
+        const rightPanel = document.getElementById('gantt-container');
+        
+        leftPanel.addEventListener('scroll', () => {
+             rightPanel.scrollTop = leftPanel.scrollTop;
+        });
+        rightPanel.addEventListener('scroll', () => {
+             leftPanel.scrollTop = rightPanel.scrollTop;
+        });
+
+        // Init
+        updateState();
+
+    </script>
+</body>
+</html>
