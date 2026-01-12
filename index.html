@@ -32,20 +32,21 @@
         .editing .date-display { display: none; }
         .editing .date-input { display: block; }
 
-        /* Milestone shape */
-        .clip-path-milestone {
-            clip-path: polygon(50% 0%, 100% 50%, 50% 100%, 0% 50%);
-        }
-        
         /* Striped background for Holiday */
-        .bg-striped {
+        .bg-holiday-zone {
+            background-color: rgba(254, 226, 226, 0.4); /* red-100 with opacity */
             background-image: repeating-linear-gradient(
                 45deg,
-                rgba(255, 255, 255, 0.4),
-                rgba(255, 255, 255, 0.4) 10px,
+                rgba(239, 68, 68, 0.05),
+                rgba(239, 68, 68, 0.05) 10px,
                 transparent 10px,
                 transparent 20px
             );
+        }
+        
+        /* Stronger borders for month separation */
+        .border-month-r {
+            border-right: 2px solid #cbd5e1; /* slate-300 */
         }
     </style>
 </head>
@@ -168,13 +169,6 @@
             return `${day}/${month}/${year}`;
         }
 
-        function getWeekNumber(d) {
-            d = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
-            d.setUTCDate(d.getUTCDate() + 4 - (d.getUTCDay() || 7));
-            const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
-            return Math.ceil((((d.getTime() - yearStart.getTime()) / 86400000) + 1) / 7);
-        }
-
         function isParentTask(wbs) {
             return !wbs.includes('.');
         }
@@ -182,15 +176,10 @@
         function getBarColor(wbs, title, completed) {
             if (completed) return 'bg-gray-300 border border-gray-400';
             
-            // Special case for Holiday
-            if (title.toLowerCase().includes('lunar')) {
-                return 'bg-red-100 border border-red-200 text-red-700 bg-striped';
-            }
-            
-            const base = isParentTask(wbs) ? 'bg-slate-700' : 'bg-blue-600';
-            if (wbs.startsWith('2')) return isParentTask(wbs) ? 'bg-emerald-800' : 'bg-emerald-600';
-            if (wbs.startsWith('3')) return isParentTask(wbs) ? 'bg-amber-700' : 'bg-amber-500';
-            if (wbs.startsWith('4')) return isParentTask(wbs) ? 'bg-indigo-800' : 'bg-indigo-600';
+            const base = 'bg-blue-600';
+            if (wbs.startsWith('2')) return 'bg-emerald-600';
+            if (wbs.startsWith('3')) return 'bg-amber-500';
+            if (wbs.startsWith('4')) return 'bg-indigo-600';
             return base;
         }
 
@@ -204,7 +193,7 @@
 
         function calculateDates() {
             const validTasks = tasks.filter(t => !isParentTask(t.wbs)); 
-            if (validTasks.length === 0) return { min: new Date(), max: new Date(), totalDays: 0, dates: [], weeks: [] };
+            if (validTasks.length === 0) return { min: new Date(), max: new Date(), totalDays: 0, dates: [], months: [] };
             
             const startDates = validTasks.map(t => new Date(t.startDate).getTime());
             const endDates = validTasks.map(t => new Date(t.endDate).getTime());
@@ -219,27 +208,36 @@
             const totalDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
             
             const dateArray = [];
-            const weekMap = new Map();
+            const months = [];
+            let currentMonthKey = '';
 
             for (let i = 0; i <= totalDays; i++) {
                 const d = new Date(min);
                 d.setDate(d.getDate() + i);
                 dateArray.push(d);
 
-                // Week Calculation
-                const weekKey = `${d.getFullYear()}-W${getWeekNumber(d)}`;
-                if (!weekMap.has(weekKey)) {
-                    weekMap.set(weekKey, { 
-                        label: `W${getWeekNumber(d)}`, 
-                        startIndex: i, 
-                        count: 0,
-                        displayMonth: d.toLocaleString('default', { month: 'short' })
-                    });
+                // Group by Month
+                const monthName = d.toLocaleString('default', { month: 'short', year: '2-digit' });
+                if (monthName !== currentMonthKey) {
+                    months.push({ name: monthName, count: 0 });
+                    currentMonthKey = monthName;
                 }
-                weekMap.get(weekKey).count++;
+                months[months.length - 1].count++;
             }
             
-            return { minDate: min, maxDate: max, totalDays, dates: dateArray, weeks: Array.from(weekMap.values()) };
+            return { minDate: min, maxDate: max, totalDays, dates: dateArray, months };
+        }
+
+        function getHolidayRange() {
+            // Find "Lunar New Year" task
+            const holidayTask = tasks.find(t => t.title.toLowerCase().includes('lunar'));
+            if (holidayTask) {
+                return {
+                    start: new Date(holidayTask.startDate),
+                    end: new Date(holidayTask.endDate)
+                };
+            }
+            return null;
         }
 
         // --- Render Functions ---
@@ -325,36 +323,52 @@
             const content = document.getElementById('gantt-content');
             const header = document.getElementById('timeline-header');
             const grid = document.getElementById('timeline-grid');
-            const { minDate, totalDays, dates, weeks } = calculateDates();
+            const { minDate, totalDays, dates, months } = calculateDates();
             const visibleTasks = tasks.filter(isVisible);
+            const holidayRange = getHolidayRange();
             
             const totalWidth = totalDays * DAY_WIDTH;
 
-            // 1. Header
+            // 1. Header Rendering (Month & Day)
             header.style.width = `${totalWidth}px`;
             
-            // Year/Week Row
-            let weekRowHtml = `<div class="h-[25px] flex border-b border-slate-100">`;
-            weeks.forEach(week => {
-                const label = new Date(dates[week.startIndex]).toLocaleString('default', { month: 'long', year: 'numeric' });
-                weekRowHtml += `<div class="border-r border-slate-100 px-2 text-[10px] font-bold text-slate-600 bg-slate-50 flex items-center uppercase tracking-wider overflow-hidden" style="width: ${week.count * DAY_WIDTH}px">${label}</div>`;
+            // Row 1: Months
+            let monthRowHtml = `<div class="h-[25px] flex border-b border-slate-100">`;
+            months.forEach((m, index) => {
+                const isLast = index === months.length - 1;
+                const borderClass = isLast ? '' : 'border-month-r';
+                monthRowHtml += `
+                    <div class="${borderClass} px-2 text-[10px] font-bold text-slate-700 bg-slate-100 flex items-center justify-center uppercase tracking-wider sticky left-0 z-20" 
+                         style="width: ${m.count * DAY_WIDTH}px">
+                        ${m.name}
+                    </div>`;
             });
-            weekRowHtml += `</div>`;
+            monthRowHtml += `</div>`;
 
-            // Day Row
+            // Row 2: Days
             let dayRowHtml = `<div class="h-[25px] flex">`;
-            dates.forEach((d, i) => {
-                const isWeekend = d.getDay() === 0 || d.getDay() === 6;
-                dayRowHtml += `
-                    <div class="flex justify-center items-center text-[10px] border-r border-slate-100 select-none ${isWeekend ? 'bg-slate-50 text-slate-400' : 'text-slate-600'}" 
-                    style="width: ${DAY_WIDTH}px; min-width: ${DAY_WIDTH}px">
-                        ${d.getDate()}
-                    </div>
-                `;
+            let dayCount = 0;
+            months.forEach((m, mIndex) => {
+                const isMonthLast = mIndex === months.length - 1;
+                for(let i=0; i<m.count; i++) {
+                     const d = dates[dayCount];
+                     const isWeekend = d.getDay() === 0 || d.getDay() === 6;
+                     // Last day of month gets strong border
+                     const isLastDayOfMonth = (i === m.count - 1) && !isMonthLast;
+                     const borderClass = isLastDayOfMonth ? 'border-month-r' : 'border-r border-slate-100';
+                     
+                     dayRowHtml += `
+                        <div class="flex justify-center items-center text-[10px] ${borderClass} select-none ${isWeekend ? 'bg-slate-50 text-slate-400' : 'text-slate-600'}" 
+                        style="width: ${DAY_WIDTH}px; min-width: ${DAY_WIDTH}px">
+                            ${d.getDate()}
+                        </div>
+                    `;
+                    dayCount++;
+                }
             });
             dayRowHtml += `</div>`;
 
-            header.innerHTML = weekRowHtml + dayRowHtml;
+            header.innerHTML = monthRowHtml + dayRowHtml;
 
             // 2. Grid & Bars
             grid.style.width = `${totalWidth}px`;
@@ -362,9 +376,24 @@
 
             // Background Columns
             let bgHtml = `<div class="absolute inset-0 flex pointer-events-none">`;
-            dates.forEach((d, i) => {
-                const isWeekend = d.getDay() === 0 || d.getDay() === 6;
-                bgHtml += `<div class="h-full flex-shrink-0 border-r border-slate-50 ${isWeekend ? 'bg-slate-50/40' : ''}" style="width: ${DAY_WIDTH}px"></div>`;
+            dayCount = 0; // Reset count for grid loop
+            months.forEach((m, mIndex) => {
+                const isMonthLast = mIndex === months.length - 1;
+                for(let i=0; i<m.count; i++) {
+                    const d = dates[dayCount];
+                    const isWeekend = d.getDay() === 0 || d.getDay() === 6;
+                    const isLastDayOfMonth = (i === m.count - 1) && !isMonthLast;
+                    const borderClass = isLastDayOfMonth ? 'border-month-r' : 'border-r border-slate-50';
+                    
+                    // Check Holiday
+                    let bgClass = isWeekend ? 'bg-slate-50/40' : '';
+                    if (holidayRange && d >= holidayRange.start && d <= holidayRange.end) {
+                        bgClass = 'bg-holiday-zone';
+                    }
+
+                    bgHtml += `<div class="h-full flex-shrink-0 ${borderClass} ${bgClass}" style="width: ${DAY_WIDTH}px"></div>`;
+                    dayCount++;
+                }
             });
             bgHtml += `</div>`;
 
@@ -377,53 +406,39 @@
                 const widthPos = task.duration * DAY_WIDTH;
                 const isParent = isParentTask(task.wbs);
                 const colorClass = getBarColor(task.wbs, task.title, task.completed);
-                const barStyle = isParent 
-                    ? 'h-3 mt-[14px] opacity-90 rounded-none clip-path-milestone' 
-                    : 'h-5 mt-[10px] rounded hover:brightness-105 hover:shadow-md';
                 
-                let renderLeft = leftPos;
-                let renderWidth = widthPos;
-                
-                // If parent, auto-calc range from children
+                // --- Hide Parent Bars Logic ---
+                // If it is a parent task, we skip rendering the bar content, but keep the container for row alignment
                 if (isParent) {
-                     const children = tasks.filter(t => t.wbs.startsWith(task.wbs + '.') && !isParentTask(t.wbs));
-                     if (children.length > 0) {
-                         const childStarts = children.map(c => new Date(c.startDate).getTime());
-                         const childEnds = children.map(c => new Date(c.endDate).getTime());
-                         const minS = Math.min(...childStarts);
-                         const maxE = Math.max(...childEnds);
-                         
-                         const pStartDiff = Math.ceil((minS - minDate.getTime()) / (1000 * 60 * 60 * 24));
-                         const pDuration = Math.ceil(Math.abs(maxE - minS) / (1000 * 60 * 60 * 24)) + 1;
-                         
-                         renderLeft = pStartDiff * DAY_WIDTH;
-                         renderWidth = pDuration * DAY_WIDTH;
-                     } else {
-                         renderWidth = 0; 
-                     }
+                    barsHtml += `<div style="height: ${ROW_HEIGHT}px;" class="relative w-full border-b border-transparent"></div>`;
+                    return; // Skip to next task
                 }
+                
+                // Don't render "Lunar New Year" specific bar if it's already shown as background zone
+                // But user might still want to see the task name in tooltip? 
+                // Let's render it but maybe lighter or just keep standard since we added background.
+                // Standard behavior: Render bar.
 
-                if (renderWidth > 0) {
-                    const label = (!task.completed && renderWidth > 60 && !isParent) 
-                        ? `<span class="text-[9px] text-opacity-90 px-2 truncate font-medium w-full block ${task.title.toLowerCase().includes('lunar') ? 'text-red-800' : 'text-white'}">${task.title}</span>` 
+                if (widthPos > 0) {
+                    const label = (!task.completed && widthPos > 60) 
+                        ? `<span class="text-[9px] text-white/90 px-2 truncate font-medium w-full block">${task.title}</span>` 
                         : '';
 
                     const tooltip = `
                         <div class="opacity-0 group-hover:opacity-100 absolute bottom-full left-1/2 transform -translate-x-1/2 mb-2 bg-slate-800 text-white text-xs rounded-md py-1.5 px-3 whitespace-nowrap pointer-events-none z-50 shadow-xl border border-slate-700 transition-opacity">
                             <div class="font-bold mb-0.5">${task.title}</div>
-                            ${!isParent ? `
                             <div class="text-slate-300 text-[10px]">
                                 ${formatDateDisplay(task.startDate)} - ${formatDateDisplay(task.endDate)} 
                                 <span class="ml-2 text-slate-400">(${task.duration} days)</span>
-                            </div>` : '<div class="text-slate-400 text-[10px]">Summary Group</div>'}
+                            </div>
                             <div class="absolute top-full left-1/2 -ml-1 border-4 border-transparent border-t-slate-800"></div>
                         </div>
                     `;
 
                     barsHtml += `
                         <div style="height: ${ROW_HEIGHT}px;" class="relative w-full group border-b border-transparent hover:border-slate-100/50">
-                            <div class="absolute shadow-sm transition-all duration-300 flex items-center cursor-pointer ${colorClass} ${barStyle}"
-                                style="left: ${renderLeft}px; width: ${Math.max(renderWidth, DAY_WIDTH)}px">
+                            <div class="absolute shadow-sm transition-all duration-300 flex items-center cursor-pointer ${colorClass} h-5 mt-[10px] rounded hover:brightness-105 hover:shadow-md"
+                                style="left: ${leftPos}px; width: ${Math.max(widthPos, DAY_WIDTH)}px">
                                 ${label}
                                 ${tooltip}
                             </div>
